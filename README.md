@@ -44,7 +44,7 @@ barrel export.
 
 | Import | Contents |
 | --- | --- |
-| `@kfrance/subscription-usage/types` | `UsageSnapshot`, `UsageWindow`, `UsageProvider`, `unavailableSnapshot` |
+| `@kfrance/subscription-usage/types` | `UsageSnapshot`, `UsageWindow`, `UsageReset`, `UsageProvider`, `unavailableSnapshot` |
 | `@kfrance/subscription-usage/providers` | One provider class per vendor |
 | `@kfrance/subscription-usage/cache` | `CachingUsageProvider`, the freshness policies, and `invalidateCachedReading` |
 | `@kfrance/subscription-usage/subscriptions` | Reader for the machine-local subscription inventory |

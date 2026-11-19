@@ -1,9 +1,10 @@
 import {
   getCodexRateLimits,
   type CodexRateLimitOptions,
+  type CodexRateLimitResetCredit,
   type CodexRateLimitResult,
 } from "./codex-rate-limit.js";
-import { unavailableSnapshot, type UsageProvider, type UsageSnapshot } from "../types.js";
+import { unavailableSnapshot, type UsageProvider, type UsageReset, type UsageSnapshot } from "../types.js";
 import { describeError } from "../lib/values.js";
 
 export interface CodexUsageProviderOptions {
@@ -44,14 +45,41 @@ export class CodexUsageProvider implements UsageProvider {
     if (!snapshot) {
       return unavailableSnapshot("codex", unavailableReason ?? "codex usage unavailable");
     }
+    const windows = snapshot.windows.map((window) => ({
+      label: window.label,
+      usedPercent: window.usedPercent,
+      resetsAt: window.resetsAt * SECONDS_TO_MS,
+    }));
+    const windowLabels = windows.map((window) => window.label);
     return {
       service: "codex",
       planType: snapshot.planType,
-      windows: snapshot.windows.map((window) => ({
-        label: window.label,
-        usedPercent: window.usedPercent,
-        resetsAt: window.resetsAt * SECONDS_TO_MS,
-      })),
+      windows,
+      ...(snapshot.resets === undefined
+        ? {}
+        : { resets: snapshot.resets.map((credit) => toUsageReset(credit, windowLabels)) }),
     };
   }
+}
+
+/** Codex's reset type for a credit that clears every codex rate-limit window. */
+const RESET_ALL_CODEX_WINDOWS = "codexRateLimits";
+
+/**
+ * One codex credit is one reset. A `codexRateLimits` credit clears every window
+ * codex reports, so it names the windows in this reading; any other type is
+ * passed through as codex's own name for what it clears. Codex has no "not
+ * usable yet" state for an available credit.
+ */
+function toUsageReset(credit: CodexRateLimitResetCredit, windowLabels: string[]): UsageReset {
+  return {
+    id: credit.id,
+    title: credit.title,
+    ...(credit.description === undefined ? {} : { description: credit.description }),
+    clears: credit.resetType === RESET_ALL_CODEX_WINDOWS ? [...windowLabels] : [credit.resetType],
+    remaining: 1,
+    usableNow: true,
+    ...(credit.grantedAt === undefined ? {} : { grantedAt: credit.grantedAt * SECONDS_TO_MS }),
+    ...(credit.expiresAt === undefined ? {} : { expiresAt: credit.expiresAt * SECONDS_TO_MS }),
+  };
 }

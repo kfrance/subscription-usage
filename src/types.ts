@@ -23,6 +23,34 @@ export interface UsageWindow {
 }
 
 /**
+ * A free limit reset the account holds: a vendor grant that, when the user
+ * spends it in the vendor's own client, clears one or more usage windows early.
+ * This package only reports them; it never spends one.
+ */
+export interface UsageReset {
+  /** Vendor's id for the grant. */
+  id: string;
+  /** Vendor wording, e.g. "Full reset" or "One full limit reset (November 2026)". */
+  title: string;
+  /** Vendor's longer explanation, when it sends one. */
+  description?: string;
+  /**
+   * What spending it clears, as `UsageWindow` labels where the window is one
+   * this package reports ("5h", "weekly", ...), otherwise the vendor's own name
+   * for the limit. Empty when the vendor does not say.
+   */
+  clears: string[];
+  /** Resets this grant still holds; always at least 1, spent grants are omitted. */
+  remaining: number;
+  /** Whether the vendor says it can be spent right now. */
+  usableNow: boolean;
+  /** Absolute epoch ms the grant was given or became valid, when reported. */
+  grantedAt?: number;
+  /** Absolute epoch ms the grant expires unused, when reported. */
+  expiresAt?: number;
+}
+
+/**
  * Why a retrieval failed, when the reason is one a caller acts on. Only a rate
  * limit is: the caching layer arms a backoff for it. Every other failure is fully
  * described by `unavailableReason` and leaves this undefined, so there is no
@@ -35,6 +63,15 @@ export interface UsageSnapshot {
   /** Provider-reported plan/tier identifier; "" when unavailable. */
   planType: string;
   windows: UsageWindow[];
+  /**
+   * Free limit resets the account holds. Absent means the provider could not
+   * tell — it has no such program, or the vendor did not answer for this
+   * client; an empty list means the vendor said there are none. Optional
+   * metadata like `planType`: a malformed block never makes the reading
+   * unavailable. A served cached reading may hold one that has since expired,
+   * so a caller showing them should drop any whose `expiresAt` has passed.
+   */
+  resets?: UsageReset[];
   /** Present when retrieval failed; treated as a known state, never thrown. */
   unavailableReason?: string;
   /** Set only when the failure is one a caller acts on; see `UsageUnavailableKind`. */

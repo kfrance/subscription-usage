@@ -19,6 +19,20 @@ export function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** A whole number above zero: a vendor count or an epoch time that is set. */
+export function isPositiveInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value > 0;
+}
+
+/** An ISO timestamp as epoch ms, or undefined when absent or unparseable. */
+export function epochMsFromIso(value: unknown): number | undefined {
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  const time = Date.parse(value);
+  return Number.isNaN(time) ? undefined : time;
+}
+
 /** A real finite number, or undefined when the value is anything else. */
 export function finiteNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;

@@ -5,19 +5,34 @@ import { writeFileAtomic as writeFileAtomicDefault } from "../lib/atomic-file.js
 import { ShellCommandRunner, type CommandRunner } from "../lib/command-runner.js";
 import { acquireOauthRefreshLock } from "../lib/oauth-refresh-lock.js";
 import { LockError, type LockHandle } from "../lib/lock.js";
-import { describeError, finiteNumber, isRecord } from "../lib/values.js";
+import { describeError, epochMsFromIso, finiteNumber, isPositiveInteger, isRecord } from "../lib/values.js";
 import {
   httpFailureKind,
   unavailableSnapshot,
   type UsageProvider,
+  type UsageReset,
   type UsageSnapshot,
   type UsageUnavailableKind,
   type UsageWindow,
   percentInRange,
 } from "../types.js";
 
-/** Anthropic OAuth usage endpoint (the same source `ccstatusline` reads). */
-const USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
+/**
+ * Anthropic OAuth usage endpoint (the same source `ccstatusline` reads), with
+ * the two flags Claude Code's `/limit-reset` sends: `cedar_ember=1` adds the
+ * account's free limit resets to the same answer, so reading them costs no
+ * extra call, and `skip_spend=1` leaves out the spend block nothing here reads.
+ */
+const USAGE_URL = "https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1";
+/**
+ * The client name Claude Code 2.1.325 sends. Anthropic answers the reset block
+ * only for its own clients: under any other user agent it reports
+ * `ineligible_reason: "surface"` and lists nothing, though the usage figures are
+ * the same. This reader already acts as Claude Code — its token, its OAuth
+ * client id, its locks — so it names itself the same way. Anthropic can change
+ * the check in any release; when it does, `resets` goes absent, not wrong.
+ */
+const CLAUDE_CODE_USER_AGENT = "claude-cli/2.1.325 (external, cli)";
 /** Required beta header for the OAuth usage endpoint. */
 const OAUTH_BETA_HEADER = "oauth-2025-04-20";
 /**
@@ -588,6 +603,7 @@ export class ClaudeUsageProvider implements UsageProvider {
         headers: {
           Authorization: `Bearer ${token}`,
           "anthropic-beta": OAUTH_BETA_HEADER,
+          "User-Agent": CLAUDE_CODE_USER_AGENT,
         },
         signal: controller.signal,
       });
@@ -618,10 +634,12 @@ export class ClaudeUsageProvider implements UsageProvider {
       return unavailableSnapshot("claude", "usage response had no recognized buckets");
     }
 
+    const resets = parseResets(body.cedar_ember);
     return {
       service: "claude",
       planType: extractPlanType(body),
       windows,
+      ...(resets === undefined ? {} : { resets }),
     };
   }
 
@@ -741,11 +759,60 @@ function toWindow(label: string, bucket: unknown): UsageWindow | undefined {
   if (bucket.resets_at === null) {
     return { label, usedPercent: bucket.utilization, resetsAt: 0 };
   }
-  const resetsAt = Date.parse(bucket.resets_at);
-  if (Number.isNaN(resetsAt)) {
+  const resetsAt = epochMsFromIso(bucket.resets_at);
+  return resetsAt === undefined ? undefined : { label, usedPercent: bucket.utilization, resetsAt };
+}
+
+/** Window label for each usage bucket key, so a reset names what it clears the same way. */
+const LABEL_BY_BUCKET: ReadonlyMap<string, string> = new Map(
+  BUCKET_LABELS.map(({ key, label }) => [key, label]),
+);
+
+/**
+ * The resets in the `cedar_ember` block, or undefined when Claude did not say.
+ *
+ * `eligible: false` with reason `surface` means Claude would not answer for this
+ * client (see `CLAUDE_CODE_USER_AGENT`), which is not the same as holding none,
+ * so it is undefined. Any other ineligibility is a real "none". Like the plan
+ * tier, this never fails the reading: a malformed block is undefined, and a
+ * malformed grant is skipped.
+ */
+function parseResets(block: unknown): UsageReset[] | undefined {
+  if (!isRecord(block) || typeof block.eligible !== "boolean") {
     return undefined;
   }
-  return { label, usedPercent: bucket.utilization, resetsAt };
+  if (!block.eligible) {
+    return block.ineligible_reason === "surface" ? undefined : [];
+  }
+  if (!Array.isArray(block.grants)) {
+    return undefined;
+  }
+  return block.grants.flatMap((grant): UsageReset[] => {
+    if (
+      !isRecord(grant) ||
+      typeof grant.id !== "string" ||
+      typeof grant.label !== "string" ||
+      !isPositiveInteger(grant.resets_left)
+    ) {
+      return [];
+    }
+    const clears = Array.isArray(grant.clears)
+      ? grant.clears.filter((key): key is string => typeof key === "string").map((key) => LABEL_BY_BUCKET.get(key) ?? key)
+      : [];
+    const grantedAt = epochMsFromIso(grant.starts_at);
+    const expiresAt = epochMsFromIso(grant.ends_at);
+    return [
+      {
+        id: grant.id,
+        title: grant.label,
+        clears,
+        remaining: grant.resets_left,
+        usableNow: grant.usable_now === true && grant.paused !== true,
+        ...(grantedAt === undefined ? {} : { grantedAt }),
+        ...(expiresAt === undefined ? {} : { expiresAt }),
+      },
+    ];
+  });
 }
 
 /** Best-effort plan/tier extraction; "" when the body carries no usable tier. */

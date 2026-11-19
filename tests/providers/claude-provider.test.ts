@@ -211,6 +211,115 @@ describe("ClaudeUsageProvider bucket mapping", () => {
   });
 });
 
+describe("ClaudeUsageProvider limit resets", () => {
+  // Shape from a live `/api/oauth/usage?cedar_ember=1&skip_spend=1` (Claude Code 2.1.325).
+  const fullReset = {
+    id: "full-reset-2611",
+    label: "One full limit reset (November 2026)",
+    resets_total: 1,
+    resets_left: 1,
+    starts_at: "2026-11-10T21:30:00+00:00",
+    ends_at: "2026-12-10T22:00:00+00:00",
+    clears: ["seven_day", "seven_day_overage_included"],
+    paused: false,
+    usable_now: true,
+    use_requires_limit: false,
+    type: "weekly",
+    unavailable_reason: null,
+    gives_back_weekly: false,
+  };
+
+  function cedarEmber(overrides: Record<string, unknown>): Record<string, unknown> {
+    return {
+      eligible: true,
+      ineligible_reason: null,
+      at_limit: false,
+      exhausted: [],
+      grants: [fullReset],
+      next_grant_id: null,
+      ...overrides,
+    };
+  }
+
+  it("asks for resets in the usage call itself, naming itself as Claude Code", async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    const provider = makeProvider(usageBody(), {
+      fetchImpl: (async (url: string, init?: RequestInit) => {
+        calls.push({ url, init });
+        return fakeResponse({ ok: true, status: 200, body: usageBody() });
+      }) as unknown as typeof fetch,
+    });
+
+    await provider.getUsage();
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe("https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1");
+    expect((calls[0]?.init?.headers as Record<string, string>)["User-Agent"]).toMatch(/^claude-cli\//);
+  });
+
+  it("maps each grant, naming the windows it clears with this package's labels", async () => {
+    const snapshot = await makeProvider(usageBody({ cedar_ember: cedarEmber({}) })).getUsage();
+
+    expect(snapshot.resets).toEqual([
+      {
+        id: "full-reset-2611",
+        title: "One full limit reset (November 2026)",
+        clears: ["weekly", "seven_day_overage_included"],
+        remaining: 1,
+        usableNow: true,
+        grantedAt: Date.parse("2026-11-10T21:30:00+00:00"),
+        expiresAt: Date.parse("2026-12-10T22:00:00+00:00"),
+      },
+    ]);
+  });
+
+  it("marks a paused or not-yet-usable grant, and omits spent and malformed ones", async () => {
+    const snapshot = await makeProvider(
+      usageBody({
+        cedar_ember: cedarEmber({
+          grants: [
+            { ...fullReset, id: "paused", paused: true },
+            { ...fullReset, id: "waiting", usable_now: false, ends_at: "never" },
+            { ...fullReset, id: "spent", resets_left: 0 },
+            { ...fullReset, id: "broken", resets_left: "1" },
+            null,
+          ],
+        }),
+      }),
+    ).getUsage();
+
+    expect(snapshot.resets?.map((reset) => [reset.id, reset.usableNow, reset.expiresAt])).toEqual([
+      ["paused", false, Date.parse("2026-12-10T22:00:00+00:00")],
+      ["waiting", false, undefined],
+    ]);
+  });
+
+  it("leaves resets absent when Claude will not answer for this client", async () => {
+    const snapshot = await makeProvider(
+      usageBody({ cedar_ember: cedarEmber({ eligible: false, ineligible_reason: "surface", grants: [] }) }),
+    ).getUsage();
+
+    expect("resets" in snapshot).toBe(false);
+  });
+
+  it("reports none when the account is ineligible for any other reason", async () => {
+    const snapshot = await makeProvider(
+      usageBody({ cedar_ember: cedarEmber({ eligible: false, ineligible_reason: "plan", grants: [] }) }),
+    ).getUsage();
+
+    expect(snapshot.resets).toEqual([]);
+  });
+
+  it("keeps the reading when the reset block is missing or malformed", async () => {
+    for (const block of [undefined, null, "x", { eligible: true, grants: "none" }]) {
+      const snapshot = await makeProvider(usageBody({ cedar_ember: block })).getUsage();
+      expect(snapshot.unavailableReason).toBeUndefined();
+      expect(snapshot.windows).toHaveLength(4);
+      expect("resets" in snapshot).toBe(false);
+    }
+  });
+});
+
 describe("ClaudeUsageProvider failure modes", () => {
   it("returns an unavailable snapshot when no token is found", async () => {
     const provider = new ClaudeUsageProvider({
@@ -319,7 +428,7 @@ describe("ClaudeUsageProvider failure modes", () => {
 describe("ClaudeUsageProvider token refresh", () => {
   const NOW = Date.parse("2026-10-13T18:00:00.000Z");
   const TOKEN_URL = "https://platform.claude.com/v1/oauth/token";
-  const USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
+  const USAGE_URL = "https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1";
   const CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
   const DEFAULT_SCOPE = [
     "user:profile",

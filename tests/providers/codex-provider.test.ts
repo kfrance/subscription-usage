@@ -64,6 +64,83 @@ describe("parseRateLimitSnapshot", () => {
   });
 });
 
+describe("parseRateLimitSnapshot reset credits", () => {
+  // Shape from a live `account/rateLimits/read` (codex-cli 0.170.0).
+  function response(rateLimitResetCredits: unknown): string {
+    return JSON.stringify({
+      id: 2,
+      result: {
+        rateLimits: {
+          primary: { usedPercent: 3, windowDurationMins: 10_080, resetsAt: 1_795_622_417 },
+          secondary: null,
+          planType: "prolite",
+        },
+        rateLimitResetCredits,
+      },
+    });
+  }
+
+  const credit = {
+    id: "RateLimitResetCredit_a",
+    resetType: "codexRateLimits",
+    status: "available",
+    grantedAt: 1_793_477_456,
+    expiresAt: 1_796_069_456,
+    title: "Full reset",
+    description: "Thanks for using Codex! You've been granted one free rate limit reset.",
+  };
+
+  it("keeps available credits with their epoch-second times verbatim", () => {
+    const snapshot = parseRateLimitSnapshot(response({ availableCount: 1, credits: [credit] }));
+
+    expect(snapshot?.resets).toEqual([
+      {
+        id: "RateLimitResetCredit_a",
+        title: "Full reset",
+        description: "Thanks for using Codex! You've been granted one free rate limit reset.",
+        resetType: "codexRateLimits",
+        grantedAt: 1_793_477_456,
+        expiresAt: 1_796_069_456,
+      },
+    ]);
+  });
+
+  it("drops spent and malformed credits but keeps the rest", () => {
+    const snapshot = parseRateLimitSnapshot(
+      response({
+        credits: [
+          { ...credit, id: "spent", status: "used" },
+          { ...credit, id: 42 },
+          "junk",
+          { ...credit, id: "kept", title: "", expiresAt: "soon" },
+        ],
+      }),
+    );
+
+    expect(snapshot?.resets).toEqual([
+      {
+        id: "kept",
+        title: "Rate limit reset",
+        description: credit.description,
+        resetType: "codexRateLimits",
+        grantedAt: 1_793_477_456,
+      },
+    ]);
+  });
+
+  it("reports an empty list when codex lists no credits", () => {
+    expect(parseRateLimitSnapshot(response({ availableCount: 0, credits: [] }))?.resets).toEqual([]);
+  });
+
+  it("leaves resets absent, and the windows intact, when the block is missing or malformed", () => {
+    for (const block of [undefined, null, { credits: "none" }]) {
+      const snapshot = parseRateLimitSnapshot(response(block));
+      expect(snapshot?.windows).toEqual([{ label: "weekly", usedPercent: 3, resetsAt: 1_795_622_417 }]);
+      expect(snapshot && "resets" in snapshot).toBe(false);
+    }
+  });
+});
+
 describe("CodexUsageProvider", () => {
   it("maps primary→5h and secondary→weekly, scaling epoch-second resets to ms", async () => {
     const provider = new CodexUsageProvider({
@@ -106,6 +183,39 @@ describe("CodexUsageProvider", () => {
       planType: "pro",
       windows: [{ label: "weekly", usedPercent: 3, resetsAt: 1_784_668_005_000 }],
     });
+  });
+
+  it("maps reset credits to epoch ms and names the windows a full codex reset clears", async () => {
+    const provider = new CodexUsageProvider({
+      codexCommand: "codex",
+      getRateLimits: async () => ({
+        snapshot: {
+          windows: [
+            { label: "5h", usedPercent: 12, resetsAt: 1782271009 },
+            { label: "weekly", usedPercent: 31, resetsAt: 1782335927 },
+          ],
+          planType: "pro",
+          resets: [
+            { id: "a", title: "Full reset", resetType: "codexRateLimits", grantedAt: 1_793_477_456, expiresAt: 1_796_069_456 },
+            { id: "b", title: "Other", resetType: "codexSomethingNew" },
+          ],
+        },
+      }),
+    });
+
+    const snapshot = await provider.getUsage();
+    expect(snapshot.resets).toEqual([
+      {
+        id: "a",
+        title: "Full reset",
+        clears: ["5h", "weekly"],
+        remaining: 1,
+        usableNow: true,
+        grantedAt: 1_793_477_456_000,
+        expiresAt: 1_796_069_456_000,
+      },
+      { id: "b", title: "Other", clears: ["codexSomethingNew"], remaining: 1, usableNow: true },
+    ]);
   });
 
   it("returns an unavailable snapshot when the client cannot read usage", async () => {

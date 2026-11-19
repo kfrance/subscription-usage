@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { isRecord } from "../lib/values.js";
+import { isPositiveInteger, isRecord } from "../lib/values.js";
 import { percentInRange } from "../types.js";
 
 /**
@@ -18,10 +18,29 @@ export interface CodexRateLimitWindowSnapshot {
   resetsAt: number;
 }
 
+/**
+ * A free rate-limit reset codex reports under `rateLimitResetCredits`. Times are
+ * epoch SECONDS, verbatim from codex, like `resetsAt`.
+ */
+export interface CodexRateLimitResetCredit {
+  id: string;
+  title: string;
+  description?: string;
+  /** Codex's `resetType`, e.g. "codexRateLimits". */
+  resetType: string;
+  grantedAt?: number;
+  expiresAt?: number;
+}
+
 /** Normalized codex rate-limit reading from `account/rateLimits/read`. */
 export interface CodexRateLimitSnapshot {
   windows: CodexRateLimitWindowSnapshot[];
   planType: string;
+  /**
+   * Resets still available to spend. Absent when the response has no
+   * `rateLimitResetCredits` block (older codex builds), empty when it lists none.
+   */
+  resets?: CodexRateLimitResetCredit[];
 }
 
 export interface CodexRateLimitResult {
@@ -209,13 +228,49 @@ export function parseRateLimitSnapshot(stdout: string): CodexRateLimitSnapshot |
     // The plan tier is optional metadata; the windows are the reading. Requiring
     // a tier discarded an otherwise valid response and made the service look
     // unavailable, and every consumer already renders an empty tier as unknown.
+    const resets = parseResetCredits(parsed.result.rateLimitResetCredits);
     return {
       windows,
       planType: typeof planType === "string" ? planType : "",
+      ...(resets === undefined ? {} : { resets }),
     };
   }
 
   return undefined;
+}
+
+/**
+ * The available credits in a `rateLimitResetCredits` block. Like the plan tier,
+ * this is metadata beside the reading: a malformed block or credit is dropped,
+ * never allowed to discard the windows. Credits codex marks anything other than
+ * `available` (spent, expired) are not resets the account holds.
+ */
+function parseResetCredits(value: unknown): CodexRateLimitResetCredit[] | undefined {
+  if (!isRecord(value) || !Array.isArray(value.credits)) {
+    return undefined;
+  }
+  return value.credits.flatMap((credit): CodexRateLimitResetCredit[] => {
+    if (
+      !isRecord(credit) ||
+      credit.status !== "available" ||
+      typeof credit.id !== "string" ||
+      typeof credit.resetType !== "string"
+    ) {
+      return [];
+    }
+    return [
+      {
+        id: credit.id,
+        title: typeof credit.title === "string" && credit.title.trim() ? credit.title : "Rate limit reset",
+        ...(typeof credit.description === "string" && credit.description.trim()
+          ? { description: credit.description }
+          : {}),
+        resetType: credit.resetType,
+        ...(isPositiveInteger(credit.grantedAt) ? { grantedAt: credit.grantedAt } : {}),
+        ...(isPositiveInteger(credit.expiresAt) ? { expiresAt: credit.expiresAt } : {}),
+      },
+    ];
+  });
 }
 
 function parseRateLimitWindow(
@@ -277,8 +332,4 @@ function firstLine(value: string): string | undefined {
  */
 function isPercent(value: unknown): value is number {
   return percentInRange(value) !== undefined && Number.isInteger(value);
-}
-
-function isPositiveInteger(value: unknown): value is number {
-  return typeof value === "number" && Number.isInteger(value) && value > 0;
 }
