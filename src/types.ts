@@ -7,7 +7,7 @@
  * weekly credit window).
  */
 
-export type UsageService = "codex" | "claude" | "grok" | "cursor";
+export type UsageService = "codex" | "claude" | "grok" | "cursor" | "antigravity";
 
 export interface UsageWindow {
   /** e.g. "5h", "weekly", "weekly-opus", "weekly-sonnet". */

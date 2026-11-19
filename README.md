@@ -2,7 +2,8 @@
 
 This package reads how much of each paid AI subscription has been consumed. It
 talks to Anthropic, OpenAI, xAI, and Cursor using each CLI's own on-disk
-credentials, normalizes the answers into a common `UsageSnapshot`, and caches
+credentials, asks Google's Antigravity CLI (`agy`) for its own quota reading,
+normalizes the answers into a common `UsageSnapshot`, and caches
 them so that several processes on one machine share a single reading instead of
 competing for the same rate limit.
 

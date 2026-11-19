@@ -8,7 +8,9 @@ export {
   type OauthRefreshLockOptions,
 } from "./oauth-refresh-lock.js";
 export {
+  ShellAsyncCommandRunner,
   ShellCommandRunner,
+  type AsyncCommandRunner,
   type CommandOptions,
   type CommandResult,
   type CommandRunner,

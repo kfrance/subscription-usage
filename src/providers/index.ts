@@ -30,6 +30,7 @@ export async function fetchSnapshots(providers: UsageProvider[]): Promise<UsageS
  * which services to construct and which environment variables name the CLI
  * binaries, so each one assembles its own list from these classes.
  */
+export { AntigravityUsageProvider, normalizeAntigravityQuota, type AntigravityUsageProviderOptions } from "./antigravity-provider.js";
 export { ClaudeUsageProvider, type ClaudeUsageProviderOptions } from "./claude-provider.js";
 export { CodexUsageProvider, type CodexUsageProviderOptions } from "./codex-provider.js";
 export { CursorUsageProvider, normalizeCursorUsage, type CursorUsageProviderOptions } from "./cursor-provider.js";
