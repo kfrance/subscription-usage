@@ -51,4 +51,20 @@ describe("enabledUsageServices", () => {
       `\nsubscription="premium"\nusage_service="grok"\n`;
     expect(() => load(extraWorker)).toThrow(/non-automation/);
   });
+
+  it("reads an Antigravity worker that draws its own usage", () => {
+    const withAntigravity =
+      `${manifest}\n[[subscriptions]]\nid="google-ai-ultra"\nprovider="google"\nplan="ultra"` +
+      `\nenabled=true\nautomation=true\n[[workers]]\nharness="antigravity"\nmodel="gemini-4-neon"` +
+      `\nfamily="google"\nsubscription="google-ai-ultra"\nusage_service="antigravity"\n`;
+    const inventory = load(withAntigravity);
+    expect(inventory.workers).toContainEqual({
+      harness: "antigravity",
+      model: "gemini-4-neon",
+      family: "google",
+      subscription: "google-ai-ultra",
+      usageService: "antigravity",
+    });
+    expect([...enabledUsageServices(inventory)]).toEqual(["cursor", "antigravity"]);
+  });
 });

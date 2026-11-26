@@ -6,13 +6,13 @@ import type { UsageService } from "./types.js";
 import { describeError, isRecord } from "./lib/values.js";
 
 /** Vendor family a worker's model belongs to. */
-export type ModelFamily = "openai" | "anthropic" | "xai" | "cursor";
+export type ModelFamily = "openai" | "anthropic" | "xai" | "google" | "cursor";
 
 export const SUBSCRIPTIONS_SCHEMA_VERSION = 1;
 
-const SUPPORTED_HARNESSES = new Set(["codex", "claude", "grok", "cursor"]);
-const SUPPORTED_FAMILIES = new Set<ModelFamily>(["openai", "anthropic", "xai", "cursor"]);
-const SUPPORTED_USAGE_SERVICES = new Set(["codex", "claude", "grok", "cursor"]);
+const SUPPORTED_HARNESSES = new Set(["codex", "claude", "grok", "cursor", "antigravity"]);
+const SUPPORTED_FAMILIES = new Set<ModelFamily>(["openai", "anthropic", "xai", "google", "cursor"]);
+const SUPPORTED_USAGE_SERVICES = new Set(["codex", "claude", "grok", "cursor", "antigravity"]);
 
 export interface SubscriptionEntry {
   id: string;
