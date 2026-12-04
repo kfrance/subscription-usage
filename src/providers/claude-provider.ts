@@ -634,7 +634,9 @@ export class ClaudeUsageProvider implements UsageProvider {
       return unavailableSnapshot("claude", "usage response had no recognized buckets");
     }
 
-    const resets = parseResets(body.cedar_ember);
+    const scoped = scopedWeeklyWindows(body.limits, windows);
+    windows.push(...scoped);
+    const resets = parseResets(body.cedar_ember, scoped);
     return {
       service: "claude",
       planType: extractPlanType(body),
@@ -763,6 +765,43 @@ function toWindow(label: string, bucket: unknown): UsageWindow | undefined {
   return resetsAt === undefined ? undefined : { label, usedPercent: bucket.utilization, resetsAt };
 }
 
+/**
+ * The model window each reset key clears, for keys that are not one of
+ * `BUCKET_LABELS`. Claude's reset block names Fable's limit
+ * `seven_day_overage_included`; nothing else in the response says which model
+ * that is, so the pairing is kept here and checked against the reading (see
+ * `clearsLabel`).
+ */
+const MODEL_LABEL_BY_RESET_KEY: ReadonlyMap<string, string> = new Map([["seven_day_overage_included", "weekly-fable"]]);
+
+/** Window label for one model's own weekly limit, e.g. "weekly-fable". */
+function modelWeeklyLabel(model: string): string {
+  return `weekly-${model.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
+}
+
+/**
+ * Per-model weekly limits from `limits`, e.g. Fable's own cap inside the weekly
+ * allowance. Only a `weekly_scoped` entry scoped to a model alone counts. Like
+ * the reset block, this is extra detail: a malformed entry is skipped, and a
+ * label a bucket already produced is not reported twice.
+ */
+function scopedWeeklyWindows(limits: unknown, existing: readonly UsageWindow[]): UsageWindow[] {
+  if (!Array.isArray(limits)) return [];
+  const labels = new Set(existing.map((window) => window.label));
+  return limits.flatMap((limit): UsageWindow[] => {
+    if (!isRecord(limit) || limit.kind !== "weekly_scoped" || !isRecord(limit.scope)) return [];
+    const { model, surface } = limit.scope;
+    if (surface !== null && surface !== undefined) return [];
+    if (!isRecord(model) || typeof model.display_name !== "string") return [];
+    const usedPercent = percentInRange(limit.percent_precise) ?? percentInRange(limit.percent);
+    const resetsAt = epochMsFromIso(limit.resets_at);
+    const label = modelWeeklyLabel(model.display_name);
+    if (usedPercent === undefined || resetsAt === undefined || label === "weekly-" || labels.has(label)) return [];
+    labels.add(label);
+    return [{ label, usedPercent, resetsAt, models: [model.display_name] }];
+  });
+}
+
 /** Window label for each usage bucket key, so a reset names what it clears the same way. */
 const LABEL_BY_BUCKET: ReadonlyMap<string, string> = new Map(
   BUCKET_LABELS.map(({ key, label }) => [key, label]),
@@ -777,7 +816,7 @@ const LABEL_BY_BUCKET: ReadonlyMap<string, string> = new Map(
  * tier, this never fails the reading: a malformed block is undefined, and a
  * malformed grant is skipped.
  */
-function parseResets(block: unknown): UsageReset[] | undefined {
+function parseResets(block: unknown, scoped: readonly UsageWindow[]): UsageReset[] | undefined {
   if (!isRecord(block) || typeof block.eligible !== "boolean") {
     return undefined;
   }
@@ -797,7 +836,7 @@ function parseResets(block: unknown): UsageReset[] | undefined {
       return [];
     }
     const clears = Array.isArray(grant.clears)
-      ? grant.clears.filter((key): key is string => typeof key === "string").map((key) => LABEL_BY_BUCKET.get(key) ?? key)
+      ? grant.clears.filter((key): key is string => typeof key === "string").map((key) => clearsLabel(key, scoped))
       : [];
     const grantedAt = epochMsFromIso(grant.starts_at);
     const expiresAt = epochMsFromIso(grant.ends_at);
@@ -813,6 +852,18 @@ function parseResets(block: unknown): UsageReset[] | undefined {
       },
     ];
   });
+}
+
+/**
+ * The window label for a reset key. A model's own key maps to that model's
+ * window only when this reading reports one, so a renamed key or model keeps
+ * Claude's raw name rather than pointing at the wrong limit.
+ */
+function clearsLabel(key: string, scoped: readonly UsageWindow[]): string {
+  const bucket = LABEL_BY_BUCKET.get(key);
+  if (bucket !== undefined) return bucket;
+  const label = MODEL_LABEL_BY_RESET_KEY.get(key);
+  return label !== undefined && scoped.some((window) => window.label === label) ? label : key;
 }
 
 /** Best-effort plan/tier extraction; "" when the body carries no usable tier. */

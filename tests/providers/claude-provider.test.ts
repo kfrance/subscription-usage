@@ -294,6 +294,71 @@ describe("ClaudeUsageProvider limit resets", () => {
     ]);
   });
 
+  // Shape from the same live response: Fable's own cap inside the weekly allowance.
+  const fableLimit = {
+    kind: "weekly_scoped",
+    group: "weekly",
+    percent: 17,
+    percent_precise: 17.4,
+    resets_at: "2026-12-11T01:59:59.751970+00:00",
+    scope: { model: { id: null, display_name: "Fable" }, surface: null },
+    is_active: false,
+  };
+  const fableReset = {
+    ...fullReset,
+    id: "launch-2610-fable",
+    label: "New model launch: one Fable reset for Max, Team Premium and Enterprise Premium",
+    clears: ["seven_day_overage_included"],
+    type: "full",
+    gives_back_weekly: true,
+  };
+
+  it("reports a model's own weekly limit and names the resets that clear it", async () => {
+    const snapshot = await makeProvider(
+      usageBody({
+        limits: [{ kind: "weekly_all", percent: 34, resets_at: "2026-06-28T10:00:00.000Z", scope: null }, fableLimit],
+        cedar_ember: cedarEmber({ grants: [fullReset, fableReset] }),
+      }),
+    ).getUsage();
+
+    expect(snapshot.windows.at(-1)).toEqual({
+      label: "weekly-fable",
+      usedPercent: 17.4,
+      resetsAt: Date.parse("2026-12-11T01:59:59.751970+00:00"),
+      models: ["Fable"],
+    });
+    expect(snapshot.resets?.map((reset) => [reset.id, reset.clears])).toEqual([
+      ["full-reset-2611", ["weekly", "weekly-fable"]],
+      ["launch-2610-fable", ["weekly-fable"]],
+    ]);
+  });
+
+  it("keeps Claude's own name for a model's limit when the reading has no window for it", async () => {
+    const snapshot = await makeProvider(
+      usageBody({
+        limits: [{ ...fableLimit, scope: { model: { display_name: "Fable 2" }, surface: null } }],
+        cedar_ember: cedarEmber({ grants: [fableReset] }),
+      }),
+    ).getUsage();
+
+    expect(snapshot.windows.map((window) => window.label)).toContain("weekly-fable-2");
+    expect(snapshot.resets?.[0]?.clears).toEqual(["seven_day_overage_included"]);
+  });
+
+  it("skips limits that are not one model's weekly cap, without failing the reading", async () => {
+    for (const limits of [
+      "x",
+      [null, { ...fableLimit, scope: { model: null, surface: { id: "cowork" } } }],
+      [{ ...fableLimit, percent: 140, percent_precise: undefined }],
+      [{ ...fableLimit, resets_at: null }],
+      [{ ...fableLimit, scope: { model: { display_name: "Opus" }, surface: null } }],
+    ]) {
+      const snapshot = await makeProvider(usageBody({ limits })).getUsage();
+      expect(snapshot.unavailableReason).toBeUndefined();
+      expect(snapshot.windows.map((window) => window.label)).toEqual(["5h", "weekly", "weekly-sonnet", "weekly-opus"]);
+    }
+  });
+
   it("leaves resets absent when Claude will not answer for this client", async () => {
     const snapshot = await makeProvider(
       usageBody({ cedar_ember: cedarEmber({ eligible: false, ineligible_reason: "surface", grants: [] }) }),

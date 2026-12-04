@@ -10,7 +10,7 @@
 export type UsageService = "codex" | "claude" | "grok" | "cursor" | "antigravity";
 
 export interface UsageWindow {
-  /** e.g. "5h", "weekly", "weekly-opus", "weekly-sonnet". */
+  /** e.g. "5h", "weekly", "weekly-opus", "weekly-sonnet", or a model's own weekly cap such as "weekly-fable". */
   label: string;
   /** 0–100, total utilization (user + automation, unattributed). */
   usedPercent: number;
