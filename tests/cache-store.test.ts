@@ -18,6 +18,7 @@ import {
   type CallLogEntry,
   type Freshness,
 } from "../src/cache/store.js";
+import type { UsageHistoryEntry } from "../src/cache/history.js";
 
 const CACHE_DIR = "/state/usage-cache";
 const CLAUDE_PATH = `${CACHE_DIR}/claude.json`;
@@ -108,6 +109,7 @@ interface HarnessOptions {
   acquireLock?: () => LockHandle;
   caller?: string;
   logCall?: (entry: CallLogEntry) => void;
+  recordHistory?: (entry: UsageHistoryEntry) => void;
 }
 
 function makeProvider(
@@ -127,6 +129,7 @@ function makeProvider(
     acquireLock: options.acquireLock ?? noopLock,
     caller: options.caller,
     logCall: options.logCall ?? (() => undefined),
+    recordHistory: options.recordHistory ?? (() => undefined),
   });
 }
 
@@ -222,6 +225,7 @@ describe("CachingUsageProvider freshness", () => {
       removeFile: (path) => removed.push(path),
       acquireLock: noopLock,
       logCall: () => undefined,
+      recordHistory: () => undefined,
     });
 
     const snapshot = await provider.getUsage();
@@ -824,6 +828,7 @@ describe("CachingUsageProvider request collapsing", () => {
       writeFileAtomic: (path, data) => disk.writeFileAtomic(path, data),
       acquireLock: noopLock,
       logCall: () => undefined,
+      recordHistory: () => undefined,
     });
 
     await provider.getUsage();
@@ -858,6 +863,7 @@ describe("CachingUsageProvider capture time", () => {
       writeFileAtomic: (path, data) => disk.writeFileAtomic(path, data),
       acquireLock: noopLock,
       logCall: () => undefined,
+      recordHistory: () => undefined,
     });
 
     const snapshot = await provider.getUsage();
@@ -1039,6 +1045,7 @@ describe("CachingUsageProvider spacing and waiting", () => {
         options.onSleep?.(ms);
       },
       logCall: () => undefined,
+      recordHistory: () => undefined,
     });
     return { provider, clock };
   }
@@ -1285,5 +1292,69 @@ describe("call log", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("CachingUsageProvider history recording", () => {
+  it("records live successful readings with all windows and skips cache hits and failures", async () => {
+    const disk = fakeDisk();
+    const recorded: UsageHistoryEntry[] = [];
+    const inner = fakeInner([
+      {
+        service: "claude",
+        planType: "max",
+        windows: [
+          { label: "5h", usedPercent: 18, resetsAt: T0 + 3 * 60 * MINUTE },
+          { label: "weekly", usedPercent: 64, resetsAt: T0 + 2 * 24 * 60 * MINUTE, startsAt: T0 - 5 * 24 * 60 * MINUTE },
+          { label: "weekly-fable", usedPercent: 12.5, resetsAt: T0 + 2 * 24 * 60 * MINUTE, models: ["Fable"] },
+        ],
+        resets: [
+          { id: "a", title: "Fable reset", clears: ["weekly-fable"], remaining: 2, usableNow: true, expiresAt: T0 + 10 * MINUTE },
+          { id: "expired", title: "Old", clears: ["weekly"], remaining: 1, usableNow: true, expiresAt: T0 - 1 },
+        ],
+      },
+      RATE_LIMITED,
+    ]);
+
+    const read = (now: number) =>
+      makeProvider(inner, disk, {
+        now,
+        freshMs: 2 * MINUTE,
+        staleCeilingMs: 60 * MINUTE,
+        caller: "my-claw",
+        recordHistory: (entry) => recorded.push(entry),
+      }).getUsage();
+
+    await read(T0);
+    // Cache hit inside freshMs must not duplicate history.
+    await read(T0 + MINUTE);
+    // Rate-limited stale fallback must not record history.
+    await read(T0 + 3 * MINUTE);
+
+    expect(recorded).toEqual([
+      {
+        capturedAt: T0,
+        service: "claude",
+        planType: "max",
+        caller: "my-claw",
+        resetCount: 2,
+        windows: [
+          { label: "5h", usedPercent: 18, resetsAt: T0 + 3 * 60 * MINUTE },
+          { label: "weekly", usedPercent: 64, resetsAt: T0 + 2 * 24 * 60 * MINUTE, startsAt: T0 - 5 * 24 * 60 * MINUTE },
+          { label: "weekly-fable", usedPercent: 12.5, resetsAt: T0 + 2 * 24 * 60 * MINUTE },
+        ],
+      },
+    ]);
+  });
+
+  it("never fails a usage read when history recording throws", async () => {
+    const disk = fakeDisk();
+    const snapshot = await makeProvider(fakeInner([goodSnapshot(27)]), disk, {
+      recordHistory: () => {
+        throw new Error("disk full");
+      },
+    }).getUsage();
+
+    expect(snapshot.windows[0]?.usedPercent).toBe(27);
   });
 });

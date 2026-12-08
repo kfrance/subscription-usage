@@ -11,6 +11,11 @@ import {
   percentInRange,
   type UsageWindow,
 } from "../types.js";
+import {
+  appendUsageHistory,
+  historyEntryFromSnapshot,
+  type UsageHistoryEntry,
+} from "./history.js";
 import { describeError, finiteNumber, isRecord } from "../lib/values.js";
 
 /**
@@ -243,6 +248,10 @@ export interface CachingUsageProviderOptions {
   caller?: string;
   /** Injectable call logger; defaults to appending to `calls.log`. */
   logCall?: (entry: CallLogEntry) => void;
+  /** Injectable history recorder; defaults to appending to `history/<service>.jsonl`. */
+  recordHistory?: (entry: UsageHistoryEntry) => void;
+  /** Retention window for recorded history in ms; defaults to 90 days (`<= 0` disables pruning). */
+  historyRetentionMs?: number;
 }
 
 /** What one pass of `getUsage` produced: an answer, or a wait and its fallback. */
@@ -269,6 +278,7 @@ export class CachingUsageProvider implements UsageProvider {
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly caller: string;
   private readonly logCall: (entry: CallLogEntry) => void;
+  private readonly recordHistory: (entry: UsageHistoryEntry) => void;
 
   constructor(inner: UsageProvider, options: CachingUsageProviderOptions) {
     this.inner = inner;
@@ -285,6 +295,9 @@ export class CachingUsageProvider implements UsageProvider {
     this.caller = options.caller ?? "unknown";
     this.logCall = options.logCall ??
       ((entry) => appendCallLog(join(this.cacheDir, "calls.log"), entry));
+    const historyOptions = { retentionMs: options.historyRetentionMs, now: this.now };
+    this.recordHistory = options.recordHistory ??
+      ((entry) => appendUsageHistory(this.cacheDir, entry, historyOptions));
   }
 
   /**
@@ -530,9 +543,17 @@ export class CachingUsageProvider implements UsageProvider {
     return withoutInvalidated(entry, readInvalidBefore(invalidPath(this.cacheDir, this.service), this.readFile));
   }
 
-  /** A success replaces the entry outright, which also clears the backoff. */
+  /** A success replaces the entry outright, which also clears the backoff and appends history. */
   private recordSuccess(snapshot: UsageSnapshot, attemptedAt: number): void {
     this.writeEntry({ snapshot, lastAttemptAt: attemptedAt });
+    const historyEntry = historyEntryFromSnapshot(snapshot, this.caller);
+    if (historyEntry) {
+      try {
+        this.recordHistory(historyEntry);
+      } catch {
+        // History recording is best-effort; it never fails a read.
+      }
+    }
   }
 
   /**

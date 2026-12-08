@@ -7,7 +7,9 @@
  * weekly credit window).
  */
 
-export type UsageService = "codex" | "claude" | "grok" | "cursor" | "antigravity";
+export const USAGE_SERVICES = ["codex", "claude", "grok", "cursor", "antigravity"] as const;
+
+export type UsageService = (typeof USAGE_SERVICES)[number];
 
 export interface UsageWindow {
   /** e.g. "5h", "weekly", "weekly-opus", "weekly-sonnet", or a model's own weekly cap such as "weekly-fable". */

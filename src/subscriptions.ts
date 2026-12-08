@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parse } from "smol-toml";
-import type { UsageService } from "./types.js";
+import { USAGE_SERVICES, type UsageService } from "./types.js";
 import { describeError, isRecord } from "./lib/values.js";
 
 /** Vendor family a worker's model belongs to. */
@@ -12,7 +12,7 @@ export const SUBSCRIPTIONS_SCHEMA_VERSION = 1;
 
 const SUPPORTED_HARNESSES = new Set(["codex", "claude", "grok", "cursor", "antigravity"]);
 const SUPPORTED_FAMILIES = new Set<ModelFamily>(["openai", "anthropic", "xai", "google", "cursor"]);
-const SUPPORTED_USAGE_SERVICES = new Set(["codex", "claude", "grok", "cursor", "antigravity"]);
+const SUPPORTED_USAGE_SERVICES = new Set<string>(USAGE_SERVICES);
 
 export interface SubscriptionEntry {
   id: string;

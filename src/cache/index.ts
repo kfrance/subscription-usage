@@ -18,3 +18,16 @@ export {
   type FreshnessDecision,
   type InvalidateOptions,
 } from "./store.js";
+export {
+  appendUsageHistory,
+  DEFAULT_HISTORY_RETENTION_MS,
+  historyEntryFromSnapshot,
+  historyPath,
+  readServiceUsageHistory,
+  readUsageHistory,
+  type AppendUsageHistoryOptions,
+  type ReadServiceHistoryOptions,
+  type ReadUsageHistoryOptions,
+  type UsageHistoryEntry,
+  type UsageHistoryWindow,
+} from "./history.js";
